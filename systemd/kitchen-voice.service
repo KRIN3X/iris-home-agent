@@ -1,0 +1,27 @@
+[Unit]
+Description=Iris, the home's voice assistant (WebRTC speech-to-speech for the stations)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@/kitchen_voice
+ExecStart=@REPO@/kitchen_voice/.venv/bin/python server.py --host 0.0.0.0 --port 7860
+Environment=PYTHONUNBUFFERED=1
+# Seconds the microphone stays shut after Iris stops speaking. Pipecat marks the
+# end when the last audio leaves for the station, not when its speaker has
+# played it, so too little and she hears her own tail. 1.2 suits an Echo Show;
+# re-measure with `probe_echo.py` for other devices.
+Environment=KITCHEN_VOICE_HANGOVER=1.2
+Environment=KITCHEN_VOICE_NAME=Iris
+# Another folder for the household's config than ~/.config/iris:
+#Environment=IRIS_CONFIG=%h/.config/iris
+Restart=always
+RestartSec=5
+# A live WebRTC session keeps uvicorn from exiting; the stations reconnect on
+# their own, so a restart drops it promptly instead of waiting 90 s.
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

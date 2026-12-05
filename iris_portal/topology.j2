@@ -1,0 +1,7 @@
+{%- set ns = namespace(items=[]) -%}
+{%- set skip = integration_entities('frigate') -%}
+{%- for s in states if (s.domain in ['light','switch','fan','media_player','climate','cover','humidifier','vacuum','camera'] or (s.domain in ['sensor','binary_sensor'] and s.attributes.device_class in ['temperature','humidity','carbon_dioxide','pm25','occupancy','door','motion'])) and s.entity_id not in skip -%}
+{%- set ids = device_attr(s.entity_id, 'identifiers') -%}
+{%- set ns.items = ns.items + [{'id': s.entity_id, 'name': s.name, 'state': s.state, 'area': area_id(s.entity_id), 'device': device_attr(s.entity_id, 'name'), 'maker': device_attr(s.entity_id, 'manufacturer'), 'model': device_attr(s.entity_id, 'model'), 'ids': (ids | map('list') | map('first') | list) if ids else [], 'class': s.attributes.device_class | default('')}] -%}
+{%- endfor -%}
+{{ ns.items | tojson }}

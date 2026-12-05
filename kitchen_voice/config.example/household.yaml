@@ -1,0 +1,93 @@
+# This household's settings for Iris. Copy the whole config.example folder to
+# ~/.config/iris (or wherever $IRIS_CONFIG points) and edit. Anything left out
+# takes the default shown in config.py, which suits Home Assistant, Frigate and
+# the rest running on this machine with their usual ports.
+
+place:
+  city: Turin               # the house clock is "Turin time"; local searches are for here
+  local_name: Torino        # the city's name in the local language, if different
+  demonym: Torinese         # someone from here, as in "a blunt old Torinese friend"
+  country: Italy
+  language: Italian         # what a local web search is typed in
+  misheard: "Juve heard as 'you've'"   # a local name speech recognition tends to get wrong
+  emergency_number: "112"              # said when Iris tells someone to call for help
+
+services:
+  home_assistant: http://127.0.0.1:8123
+  frigate: http://127.0.0.1:5000
+  rtsp_relay: 127.0.0.1:8554          # go2rtc's restream (inside Frigate)
+  # The Hermes household agent's OpenAI-compatible API. If Home Assistant's
+  # container must reach it too, it binds to the docker bridge (172.17.0.1).
+  hermes: http://127.0.0.1:8642
+  whatsapp_bridge: http://127.0.0.1:3000
+  hermes_channels: ~/.hermes/channel_directory.json
+
+# Frigate camera names.
+cameras:
+  kitchen: kitchen                    # the camera that sees whoever is at the kitchen display
+  kitchen_stream: kitchen_sub         # its go2rtc stream, for the portal's live view
+  kitchen_model: Tapo C110            # shown on the portal's map
+  kitchen_address: 192.168.1.30
+  # A camera only the owner may look through, and only from their own station
+  # (look_upstairs). Leave both empty and the tool is never offered.
+  private: grandpa_room               # its Frigate name
+  private_room: upstairs_bedroom      # its Home Assistant area
+
+# Home Assistant entities Iris reads.
+entities:
+  person_count: sensor.kitchen_person_count          # Frigate: people in view of the kitchen camera
+  present_ids: input_text.kitchen_present_ids        # face labels in view, comma separated
+  occupancy: binary_sensor.kitchen_all_occupancy
+  house_occupancy: counter.house_occupancy           # people at home
+  motion: binary_sensor.kitchen_motion
+  camera: camera.kitchen
+  front_door: binary_sensor.front_door
+  front_door_crossing: sensor.front_door_last_crossing   # attributes: time, person, event_type
+  shopping_list: todo.shopping_list
+  sunset: sensor.sun_next_setting
+  notify_phone: mobile_app_alex_phone   # Home Assistant notify services: alerts fall back to these
+  notify_email: email_alex               # when WhatsApp is down; leave out to skip
+
+# Televisions Iris can put a YouTube video or a web page on, and change the
+# channel of. `cast` is the TV's name for play-on-tv (catt over Chromecast);
+# `adb: true` opens YouTube links over Home Assistant's Android TV ADB when
+# casting fails; `channel_scripts` are Home Assistant scripts for changing
+# channel. Without them, the TV's remote entity gets IRCC buttons (Sony).
+televisions:
+  media_player.kitchen_tv:
+    cast: kitchen
+    adb: true
+    channel_scripts:
+      channel_up: kitchen_tv_channel_up
+      channel_down: kitchen_tv_channel_down
+      live_tv: kitchen_tv_antenna
+      tune: kitchen_tv_channel_set
+  media_player.upstairs_tv:
+    cast: upstairs
+
+paths:
+  secrets: ~/.ka_secrets                  # KEY=value lines; see the README for the keys
+  adb: adb                                # Android platform-tools, for the stations
+  play_on_tv: ~/.local/bin/play-on-tv
+  ha_www: ~/homeassistant/config/www      # Home Assistant's /config/www on this machine
+
+# This machine, for the portal's map.
+server:
+  name: homeserver
+  address: 192.168.1.10
+
+# Who is who. The owner is the "owner" in access.yaml; everything else here is optional.
+# Without an elder, the part of Iris's instructions about looking after one is left out.
+roles:
+  owner_nickname: Alex          # what the family calls the owner, if not the full name
+  owner_pronouns: he            # he or she
+  elder: Nonno                  # the older person Iris keeps an eye on, as the family calls him
+  elder_relation: father        # how the elder is related to the owner
+  elder_pronouns: he
+  helper: Rosa                  # a carer or helper who comes to the house
+  helper_pronouns: she
+  # Said about the elder in Iris's instructions, after the general part about looking after
+  # him: what only this household knows.
+  elder_notes: >-
+    He calls you "the radio". When he asks for the football, tell him the score of the last
+    Torino match before anything else.

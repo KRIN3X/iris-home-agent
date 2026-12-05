@@ -1,0 +1,23 @@
+[Unit]
+Description=Iris portal (text terminal, history, settings and maps for the home agent)
+After=network-online.target kitchen-voice.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@/iris_portal
+# Runs in the assistant's venv because it imports Iris's own prompt, tools and
+# briefings from ../kitchen_voice. No --host: it binds the LAN interface and
+# answers only the LAN and loopback. It can switch devices once "actions" is on
+# in its settings, so it must never get a public route.
+ExecStart=@REPO@/kitchen_voice/.venv/bin/python server.py --port 8130
+Environment=PYTHONUNBUFFERED=1
+#Environment=IRIS_CONFIG=%h/.config/iris
+# The LAN address is detected at start; if DHCP moves the host, the old bind
+# fails and the restart re-detects it.
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

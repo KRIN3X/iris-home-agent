@@ -1,0 +1,115 @@
+# Where the assistant can be spoken to. One entry per device running the page.
+#
+# A device says which one it is with `?at=<id>` on the page URL; no `at` means
+# the kitchen, which is what the Echo Show has always loaded. Each station gets
+# its own session, so the kitchen and the bedroom can both be in use at once,
+# and a page reload only replaces the session of the station it came from.
+#
+#   area     Home Assistant area id the device stands in. An unqualified
+#            "the TV" or "the light" means the one in this area.
+#   name     How the place is said ("the kitchen"), and the label on messages
+#            sent from it.
+#   device   What the assistant is speaking through, for its own awareness.
+#            Just the device: the room is added from `area`.
+#   camera   True only where the kitchen camera can see whoever is talking.
+#            Elsewhere the speaker is identified by voice alone, and the
+#            camera's notes are context about the kitchen, not about them.
+#   errands  Deliver habit reminders, and errands sent nowhere in particular,
+#            here. They go to the person the camera recognises, so this is
+#            only true where it can. Errands sent with `--at <id>` are said
+#            at that station whatever this says.
+#   light    Optional light entity for the page's Lights button.
+#   adb      Network ADB serial, used to wake and reload the page when the
+#            device has dropped off. Optional.
+#   browser  Package of the app showing the page: home.iris.station, the
+#            station app (iris_station/ in this repository), or a browser.
+#   devtools Name of that browser's DevTools socket, or `webview` for the
+#            station app, whose socket is named after its process.
+#   url_env  Environment variable holding the page URL to open when the
+#            browser has no page open. URLs live in the environment because
+#            the page is reached through a secret path. Unset, a station
+#            other than the kitchen uses the kitchen's URL with `?at=<id>`.
+#   watch    Alert the owner when the device has been offline for a while,
+#            from startup. Otherwise the watch starts at its first connection.
+#   theme    `light` or `dark` (the default): how the page is drawn there.
+#   language `en` (the default) or `it`: the page's own words. What Iris
+#            says is shown as she says it, whatever the language.
+#   standby  What the page shows while waiting for the wake word: `wake`
+#            (the default), "Say 'Alexa'"; or `logo`, the Iris portal's
+#            animated logo.
+#   look     `plain` (the default) or `portal`: the Mute and Stop buttons
+#            drawn like the Iris portal's navigation.
+#   speaker  Face label of the person taken to be talking here, whoever it
+#            sounds like, with everything they may do. Only for a device in a
+#            room that is theirs. Unset, the speaker is identified as usual.
+#   player   Music Assistant media_player that plays music here: the SendSpin
+#            Player app on the same device. Unset, Iris has no music here.
+#   keep_conversations  Keep what is said here, with who said it, so the owner
+#            can ask how somebody has been (conversations.py). Only where the
+#            speaker is recognised properly: conversations with nobody
+#            recognised in them are dropped.
+#   front_camera  The device's own front camera, facing whoever is talking,
+#            for one photo when they ask Iris to look (`look_here`). There,
+#            "look" and "what do you see" mean this camera, not the kitchen's.
+#   eye      RTSP address of that camera's stream, which the photo is taken
+#            from: go2rtc's restream (Frigate config, go2rtc streams), so the
+#            page never has to open the camera. Required with front_camera.
+#   eye_direct  The phone's own RTSP address, without a password, read when
+#            go2rtc does not have the stream (gone after a Frigate restart
+#            until it is in Frigate's config).
+#   eye_secret  Key in the secrets file holding eye_direct's password.
+#   climate  Show the room's temperature and CO2 in the page's top bar: the
+#            Home Assistant sensors in `area`, read every minute.
+#   wake_words  Only these of the house's wake words (the portal's list) are
+#            listened for here. Unset, all of them. The bedroom has only
+#            "iris": an "alexa" carried from a
+#            noisy kitchen can otherwise start a conversation nobody wanted.
+#   wake_port  Port of the openWakeWord service listening here, for a room
+#            that needs stricter settings than the kitchen's. Unset, or not
+#            answering, it is the shared one (KITCHEN_VOICE_WAKE_PORT).
+#   restore_volume  Media volume (of 15) to put back, over ADB, when the
+#            device's speaker is found at 0 — Iris then shows her words but
+#            nobody hears them.
+#            The owner is told each time. Unset or 0, the volume is left alone.
+
+kitchen:
+  area: kitchen
+  name: the kitchen
+  device: the smart display on the shelf beside the fridge, across the room from the TV
+  camera: true
+  errands: true
+  adb: 192.168.1.40:5555
+  browser: home.iris.station
+  devtools: webview
+  url_env: KITCHEN_DISPLAY_URL
+  watch: true
+  theme: light
+  language: en
+  standby: logo
+  look: portal
+  player: media_player.kitchen_speaker
+  keep_conversations: true
+  restore_volume: 8
+
+bedroom:
+  area: bedroom
+  name: Alex's bedroom
+  device: an old Android phone on the bedside table
+  camera: false
+  errands: false
+  adb: 192.168.1.41:5555
+  browser: home.iris.station
+  devtools: webview
+  url_env: KITCHEN_BEDROOM_URL
+  watch: true
+  theme: dark
+  language: en
+  standby: logo
+  look: portal
+  speaker: Alex
+  climate: true
+  front_camera: true
+  eye: rtsp://127.0.0.1:8554/bedroom_eye
+  eye_direct: rtsps://iris@192.168.1.41:8554/live
+  eye_secret: BEDROOM_EYE_PASSWORD
+  wake_words: [iris]

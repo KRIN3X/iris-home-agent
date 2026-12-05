@@ -1,0 +1,1145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- device-width, not 960. The panel is 960x480 physical, but the Echo Show
+     reports devicePixelRatio 1.22, so its CSS viewport is only 788x394.
+     Declaring width=960 made Chromium lay out 960 CSS px and scale them up,
+     pushing the right-hand side of everything off the screen. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0d10">
+<title>Kitchen</title>
+<!--
+  The station display: one thing at a time, in big type, readable from across
+  the room. Asleep it shows the wake word. Speaking, it shows the sentence
+  being said, timed to the audio. Otherwise it shows what the assistant is
+  doing: listening, thinking, or checking something. What the microphone
+  heard is never shown; the transcription is too often wrong to be worth
+  reading.
+
+  Deliberately plain: no framework, no bundler, and above all no AudioContext
+  analyser over the live stream. The Pipecat Playground ran one to draw a
+  waveform and on this 1 GB device it starved Chromium's realtime audio thread
+  until the microphone track died mid-conversation. Nothing here touches the
+  audio graph except the <audio> element that plays the reply, and a one-shot
+  oscillator for the timer chime that is closed immediately afterwards.
+
+  Written for Chromium 81 as well, which is the S9's WebView: no flex `gap`,
+  no `inset`, no `??`.
+
+  Signalling is a single POST of a fully-gathered offer to /api/offer. Trickle
+  ICE (PATCH) is not needed on a LAN and would be one more thing to go wrong.
+
+  The data channel must carry a "ping" roughly every second: the server treats
+  three seconds of silence as a dropped client.
+-->
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #0b0d10;
+    --panel: #15181d;
+    --line: #23272e;
+    --text: #eef0f3;
+    --dim: #868e99;
+    --idle: #4a5260;
+    --listen: #2fbf71;
+    --hear: #3d9bff;
+    --think: #f5a524;
+    --speak: #eef0f3;
+    --stop: #e5484d;
+    --press: #262b33;
+    --muted-bg: #4a1d1f;
+    --muted-fg: #ff9a9d;
+    --brand: #ffe6cb;
+    --brand-line: rgba(255, 230, 203, .28);
+    --brand-dim: rgba(255, 230, 203, .62);
+    --brand-faint: rgba(255, 230, 203, .4);
+    --brand-hair: rgba(255, 230, 203, .16);
+  }
+  [data-theme="light"] {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --line: #dde1e7;
+    --text: #14171c;
+    --dim: #6b7380;
+    --idle: #a4abb6;
+    --listen: #13894e;
+    --hear: #1767d1;
+    --think: #b5650b;
+    --speak: #14171c;
+    --stop: #d1242f;
+    --press: #e8ebef;
+    --muted-bg: #fde4e5;
+    --muted-fg: #b4141f;
+    --brand: #0b3b3b;
+    --brand-line: rgba(11, 59, 59, .3);
+    --brand-dim: rgba(11, 59, 59, .62);
+    --brand-faint: rgba(11, 59, 59, .4);
+    --brand-hair: rgba(11, 59, 59, .16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* Sized to the viewport rather than to 960x480; see fitViewport. */
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 400 16px/1.25 system-ui, "Roboto", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body { display: flex; flex-direction: column; transition: background .3s, color .3s; }
+
+  #top {
+    flex: 0 0 auto; height: 44px; padding: 0 22px;
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--dim); font-size: 22px; font-variant-numeric: tabular-nums;
+  }
+  #timer { font-weight: 700; color: var(--think); }
+  /* `climate:` stations: the room's readings, left of the timer. CO2 turns
+     amber when the room wants airing and red when it badly does. */
+  #climate b { font-weight: 400; }
+  #climate .stale { color: var(--think); }
+  #climate .bad { color: var(--stop); font-weight: 700; }
+
+  /* The one thing on screen. */
+  #stage {
+    flex: 1 1 auto; min-height: 0; padding: 0 32px; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+  }
+  #big {
+    font-size: 54px; font-weight: 700; letter-spacing: -.5px; line-height: 1.12;
+    max-width: 100%; white-space: nowrap;
+    transition: color .2s;
+  }
+  #big.say { white-space: normal; text-wrap: balance; }
+  #big.wake { font-size: 76px; letter-spacing: -1px; }
+  #big.say { font-weight: 600; letter-spacing: -.2px; color: var(--speak); }
+  #big.say.m { font-size: 42px; }
+  #big.say.s { font-size: 34px; }
+  #big.fresh { animation: fresh .28s ease-out; }
+  @keyframes fresh { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+  #sub { margin-top: 12px; min-height: 28px; font-size: 22px; color: var(--dim); }
+
+  /* A small pulse beside the state, so a quiet screen still looks alive. */
+  #big .pulse {
+    display: inline-block; width: .32em; height: .32em; margin-right: .3em;
+    border-radius: 50%; background: currentColor; vertical-align: .12em;
+    animation: breathe 1.6s ease-in-out infinite;
+  }
+  #big.hearing .pulse { animation-duration: .7s; }
+  @keyframes breathe { 0%,100% { opacity: 1; transform: scale(1) } 50% { opacity: .35; transform: scale(.75) } }
+
+  /* Asleep, a station with `standby: logo` shows the Iris portal's mark
+     instead of the wake word. It drifts a few pixels over ten minutes so
+     hours of it do not burn into the S9's OLED. */
+  @font-face { font-family: "Mondwest"; src: url("fonts/Mondwest-Regular.woff2") format("woff2"); font-display: swap; }
+  @font-face { font-family: "Rules Compressed"; src: url("fonts/RulesCompressed-Regular.woff2") format("woff2"); font-display: swap; }
+  #logo { display: flex; align-items: center; color: var(--brand); animation: drift 600s ease-in-out infinite; }
+  #logo[hidden] { display: none; }
+  #logo .mark {
+    position: relative; flex: 0 0 auto; width: 112px; height: 112px; margin-right: 34px;
+    border: 2px solid var(--brand); border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #logo .mark::before {
+    content: ""; position: absolute; top: 18px; left: 18px; right: 18px; bottom: 18px;
+    border-radius: 50%; border: 2px dashed var(--brand-line);
+    animation: spin 14s linear infinite;
+  }
+  #logo .mark i { width: 30px; height: 30px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 42px var(--brand); }
+  #logo .words { display: flex; flex-direction: column; align-items: flex-start; text-align: left; line-height: 1; }
+  #logo small {
+    margin-bottom: 10px; color: var(--brand-dim);
+    font: 400 22px/1 "Rules Compressed", system-ui, sans-serif; text-transform: uppercase; letter-spacing: .14em;
+  }
+  /* Mondwest is drawn in pixels, which show as steps at this size; the
+     device's own serif has the same shape, smooth. */
+  #logo strong { font: 400 96px/1 "Noto Serif", serif; letter-spacing: .08em; }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes drift {
+    0%, 100% { transform: translate(0, 0) }
+    25% { transform: translate(14px, -8px) }
+    50% { transform: translate(-10px, 6px) }
+    75% { transform: translate(8px, 10px) }
+  }
+
+  /* Two buttons, sized for a finger on a wet kitchen worktop. */
+  #bar {
+    flex: 0 0 auto; display: grid; grid-template-columns: 1fr 1fr;
+    grid-gap: 1px; background: var(--line); border-top: 1px solid var(--line);
+  }
+  button {
+    min-height: 96px; border: 0; background: var(--panel); color: var(--text);
+    font: inherit; font-size: 28px; font-weight: 700;
+  }
+  button:active { background: var(--press); }
+  button[disabled] { color: var(--idle); }
+  #bMute.on { background: var(--muted-bg); color: var(--muted-fg); }
+  #bStop:not([disabled]) { color: var(--stop); }
+
+  /* `look: portal`: the buttons drawn like the Iris portal's navigation. */
+  [data-look="portal"] #bar { background: var(--brand-hair); border-top-color: var(--brand-hair); }
+  [data-look="portal"] button {
+    background: var(--bg); color: var(--brand);
+    font: 400 26px/1 "Mondwest", system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em;
+    transition: background .15s, color .15s;
+  }
+  [data-look="portal"] button .num {
+    margin-right: 12px; vertical-align: .4em; letter-spacing: 0;
+    font: 400 13px/1 "Droid Sans Mono", ui-monospace, monospace; color: var(--brand-faint);
+  }
+  [data-look="portal"] button:active { background: var(--brand); color: var(--bg); }
+  [data-look="portal"] button:active .num { color: var(--bg); opacity: .6; }
+  [data-look="portal"] button[disabled] { color: var(--brand-faint); }
+  [data-look="portal"] button[disabled] .num { opacity: .6; }
+  [data-look="portal"] #bMute.on { background: var(--bg); color: var(--stop); box-shadow: inset 0 0 0 1px var(--stop); }
+  [data-look="portal"] #bMute.on .num, [data-look="portal"] #bStop:not([disabled]) .num { color: var(--stop); opacity: .6; }
+  [data-look="portal"] #bStop:not([disabled]) { color: var(--stop); }
+
+  #flash {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: var(--think); opacity: 0;
+    pointer-events: none; transition: opacity .25s;
+  }
+  #flash.on { opacity: .85; }
+  /* look_here: the front camera's stream while Iris takes one photo from it. */
+  #lookBox { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50;
+             background: #000; display: flex; align-items: center; justify-content: center; }
+  #lookBox img { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #lookBox .count { position: absolute; font: 600 96px/1 system-ui, sans-serif; color: #fff;
+                    text-shadow: 0 0 12px rgba(0,0,0,.8); }
+  #lookBox .count.waking { font-size: 40px; font-weight: 400; }
+  #lookBox.flash::after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+                          background: #fff; opacity: .7; }
+  /* learn_voice: the sentence to read aloud, over the stage, buttons left free. */
+  #readBox { position: fixed; top: 44px; left: 0; right: 0; bottom: 97px; z-index: 40;
+             background: var(--bg); padding: 0 40px; text-align: center;
+             display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #readBox[hidden] { display: none; }
+  #readBox small { margin-bottom: 18px; font-size: 22px; color: var(--dim); letter-spacing: .04em; }
+  #readBox p { font-size: 40px; font-weight: 600; line-height: 1.2; color: var(--text); }
+  body.np #readBox { bottom: 163px; }
+
+  /* Now playing: whenever this device's player has music on (or paused,
+     for a while), a bar in a colour nothing else on the page uses. The
+     moving bars are CSS only; nothing here listens to the audio. */
+  #np {
+    flex: 0 0 auto; height: 66px; padding: 0 8px 0 20px;
+    display: flex; align-items: center;
+    background: #6e56cf; color: #fff;
+    --np-btn: rgba(255, 255, 255, .2); --np-press: rgba(255, 255, 255, .36);
+  }
+  #np[hidden] { display: none; }
+  [data-look="portal"] #np { background: var(--brand); color: var(--bg); }
+  [data-look="portal"][data-theme="dark"] #np { --np-btn: rgba(0, 0, 0, .12); --np-press: rgba(0, 0, 0, .24); }
+  #np .eq { flex: 0 0 auto; width: 26px; height: 26px; display: flex; align-items: flex-end; justify-content: space-between; }
+  #np .eq i { width: 6px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: bottom;
+              animation: eq .9s ease-in-out infinite alternate; }
+  #np .eq i:nth-child(2) { animation-duration: .65s; animation-delay: -.3s; }
+  #np .eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.6s; }
+  #np.paused .eq i { animation-play-state: paused; opacity: .55; }
+  @keyframes eq { from { transform: scaleY(.25) } to { transform: scaleY(1) } }
+  #np .what { flex: 1 1 auto; min-width: 0; margin: 0 14px 0 16px; text-align: left; line-height: 1.15; }
+  #np .what b, #np .what small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #np .what b { font-size: 24px; font-weight: 700; }
+  #np .what small { font-size: 18px; opacity: .8; }
+  #np.paused .what { opacity: .75; }
+  #np button, [data-look="portal"] #np button {
+    flex: 0 0 auto; min-height: 0; height: 50px; min-width: 58px; margin-left: 8px; padding: 0 12px;
+    border-radius: 25px; background: var(--np-btn); color: inherit;
+    font: 700 30px/1 system-ui, "Roboto", sans-serif; text-transform: none; letter-spacing: 0;
+  }
+  #np button:active, [data-look="portal"] #np button:active { background: var(--np-press); color: inherit; }
+  #npPlay i { display: inline-block; vertical-align: middle; }
+  #npPlay.play i { width: 0; height: 0; margin-left: 5px;
+                   border-left: 19px solid currentColor; border-top: 12px solid transparent; border-bottom: 12px solid transparent; }
+  #npPlay.pause i { width: 19px; height: 22px; border-left: 6px solid currentColor; border-right: 6px solid currentColor; }
+  #npVol { flex: 0 0 auto; min-width: 64px; text-align: center; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  [data-look="portal"] #readBox small { color: var(--brand-dim); }
+  [data-look="portal"] #readBox p { font: 400 44px/1.2 "Noto Serif", serif; color: var(--brand); }
+</style>
+</head>
+<body>
+
+<div id="top"><span id="climate"></span><span id="timer"></span><span id="clock"></span></div>
+
+<div id="stage">
+  <div id="logo" hidden aria-label="Iris">
+    <span class="mark" aria-hidden="true"><i></i></span>
+    <span class="words"><small>Home agent</small><strong>IRIS</strong></span>
+  </div>
+  <div id="big">Connecting…</div>
+  <div id="sub"></div>
+</div>
+
+<div id="np" hidden>
+  <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+  <span class="what"><b></b><small></small></span>
+  <button id="npPlay" class="pause"><i></i></button>
+  <button id="npDown" aria-label="Volume down">−</button>
+  <span id="npVol"></span>
+  <button id="npUp" aria-label="Volume up">+</button>
+</div>
+
+<div id="bar">
+  <button id="bMute">Mute</button>
+  <button id="bStop" disabled>Stop</button>
+</div>
+
+<div id="readBox" hidden><small></small><p></p></div>
+
+<div id="flash"></div>
+<audio id="spk" autoplay playsinline></audio>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+// Which station this device is (stations.yaml): `?at=bedroom`. No `at` is the
+// kitchen, which is what the Echo Show has always loaded.
+const STATION = (params.get("at") || "kitchen").toLowerCase();
+const PING_MS = 1000;          // the agent treats us as gone after 3 s of silence
+const SETTLED_MS = 20000;      // how long a connection must hold to count as good
+// A "thinking" with no reply after this is stale: the server drops replies to
+// noise without saying so. Slow tools show "Checking" instead, so this can be short.
+const THINKING_MS = 8000;
+
+/* ---------- theme ---------- */
+
+// Chosen per station on the server (`theme:` in stations.yaml) and kept here,
+// so a reload is drawn in the right colours before the agent has answered.
+// `?theme=` overrides both, for trying one out.
+function setTheme(name) {
+  if (name !== "light" && name !== "dark") return;
+  document.documentElement.dataset.theme = name;
+  document.querySelector('meta[name="theme-color"]').content = name === "light" ? "#f5f6f8" : "#0b0d10";
+  try { localStorage.setItem(`theme:${STATION}`, name); } catch (e) {}
+}
+let themeLocked = false;
+(function () {
+  let saved = null;
+  try { saved = localStorage.getItem(`theme:${STATION}`); } catch (e) {}
+  if (params.get("theme")) { themeLocked = true; setTheme(params.get("theme")); }
+  else setTheme(saved || "dark");
+})();
+
+/* ---------- language ---------- */
+
+// The page's own words only. What Iris says is shown as she says it, in
+// whichever language she is speaking. Chosen and kept like the theme:
+// `language:` in stations.yaml, remembered here, `?lang=` overrides.
+// Filled in by server.py: who the house belongs to, and the tool that messages them.
+const OWNER = "{{owner}}";
+const MESSAGE_TOOL = "{{message_tool}}";
+const WORDS = {
+  en: {
+    unreachable: "Can't reach the assistant", retry: "Tap to try again",
+    reconnecting: "Reconnecting…", connecting: "Connecting…",
+    muted: "Muted", unmuteHint: "Tap Unmute to listen again",
+    mute: "Mute", unmute: "Unmute", stop: "Stop", agent: "Home agent",
+    listening: "Listening…", thinking: "Thinking…", checking: "Checking",
+    say: (w) => `Say “${w}”`,
+    insecure: "Not a secure origin, so the microphone is blocked. Open this over https.",
+    noMic: (why) => `No microphone (${why})`, wrong: "Something went wrong.",
+    waking: "Waking the camera…",
+    tools: {
+      house_conditions: "Checking the house",
+      list_devices: "Checking the devices",
+      control_device: "On it",
+      control_tv: "On it",
+      set_timer: "Setting a timer",
+      cancel_timer: "Cancelling the timer",
+      check_timers: "Checking the timers",
+      add_to_shopping_list: "Adding to the list",
+      read_shopping_list: "Checking the list",
+      look_at_kitchen: "Taking a look",
+      record_habit: "Noting it down",
+      check_habit: "Checking the diary",
+      set_routine: "Noting it down",
+      list_routines: "Checking the routines",
+      drop_routine: "Noting it down",
+      remember: "Noting it down",
+      recall: "Checking my notes",
+      forget_fact: "Noting it down",
+      who_is_speaking: "Checking who's speaking",
+      recall_earlier: "Thinking back",
+      [MESSAGE_TOOL]: `Messaging ${OWNER}`,
+      alert_family: "Alerting the family",
+      errand_reply: "Noting it down",
+      leave_errand: "Noting it down",
+      set_house_rule: "Noting it down",
+      list_house_rules: "Checking the rules",
+      drop_house_rule: "Noting it down",
+      ask_hermes: "Asking Hermes",
+      learn_voice: "Learning the voice",
+      next_voice_sentence: "Noting it down",
+      finish_voice_lesson: "Noting it down",
+      correct_speaker: "Noting it down",
+      record_wake_word: "Getting ready to record",
+      next_wake_word: "Noting it down",
+      finish_wake_recording: "Noting it down",
+      delete_wake_recordings: "Deleting the recordings",
+    },
+  },
+  it: {
+    unreachable: "Assistente non raggiungibile", retry: "Tocca per riprovare",
+    reconnecting: "Riconnessione…", connecting: "Connessione…",
+    muted: "Microfono spento", unmuteHint: "Tocca Riattiva per ascoltare di nuovo",
+    mute: "Silenzia", unmute: "Riattiva", stop: "Ferma", agent: "Assistente di casa",
+    listening: "Ti ascolto…", thinking: "Ci penso…", checking: "Controllo",
+    say: (w) => `Di’ “${w}”`,
+    insecure: "Origine non sicura: il microfono è bloccato. Apri la pagina in https.",
+    noMic: (why) => `Nessun microfono (${why})`, wrong: "Qualcosa è andato storto.",
+    waking: "Accendo la fotocamera…",
+    tools: {
+      house_conditions: "Controllo la casa",
+      list_devices: "Controllo i dispositivi",
+      control_device: "Subito",
+      control_tv: "Subito",
+      set_timer: "Imposto il timer",
+      cancel_timer: "Annullo il timer",
+      check_timers: "Controllo i timer",
+      add_to_shopping_list: "Aggiungo alla lista",
+      read_shopping_list: "Controllo la lista",
+      look_at_kitchen: "Do un’occhiata",
+      record_habit: "Prendo nota",
+      check_habit: "Controllo il diario",
+      set_routine: "Prendo nota",
+      list_routines: "Controllo le abitudini",
+      drop_routine: "Prendo nota",
+      remember: "Prendo nota",
+      recall: "Controllo i miei appunti",
+      forget_fact: "Prendo nota",
+      who_is_speaking: "Controllo chi sta parlando",
+      recall_earlier: "Ci ripenso",
+      [MESSAGE_TOOL]: `Scrivo a ${OWNER}`,
+      alert_family: "Avviso la famiglia",
+      errand_reply: "Prendo nota",
+      leave_errand: "Prendo nota",
+      set_house_rule: "Prendo nota",
+      list_house_rules: "Controllo le regole",
+      drop_house_rule: "Prendo nota",
+      ask_hermes: "Chiedo a Hermes",
+      learn_voice: "Imparo la voce",
+      next_voice_sentence: "Prendo nota",
+      finish_voice_lesson: "Prendo nota",
+      correct_speaker: "Prendo nota",
+      record_wake_word: "Preparo la registrazione",
+      next_wake_word: "Prendo nota",
+      finish_wake_recording: "Prendo nota",
+      delete_wake_recordings: "Cancello le registrazioni",
+    },
+  },
+};
+let lang = "en", T = WORDS.en, langLocked = false;
+
+function setLanguage(name) {
+  if (!WORDS[name]) return;
+  lang = name; T = WORDS[name];
+  document.documentElement.lang = name;
+  try { localStorage.setItem(`lang:${STATION}`, name); } catch (e) {}
+  $("logo").querySelector("small").textContent = T.agent;
+  labelButtons();
+}
+
+// Runs before the state below is declared, so it reads the button, not `muted`.
+function labelButtons() {
+  const label = (id, num, text) => {
+    $(id).textContent = text;
+    if (document.documentElement.dataset.look === "portal") {
+      $(id).insertAdjacentHTML("afterbegin", `<span class="num">${num}</span>`);
+    }
+  };
+  label("bMute", "01", $("bMute").classList.contains("on") ? T.unmute : T.mute);
+  label("bStop", "02", T.stop);
+}
+(function () {
+  let saved = null;
+  try { saved = localStorage.getItem(`lang:${STATION}`); } catch (e) {}
+  if (params.get("lang")) { langLocked = true; setLanguage(params.get("lang")); }
+  else setLanguage(saved || "en");
+})();
+
+/* ---------- standby ---------- */
+
+// What the screen shows while waiting for the wake word: `wake`, the wake
+// word, or `logo`, the Iris mark. Chosen and kept like the theme: `standby:`
+// in stations.yaml, remembered here, `?standby=` overrides.
+let standby = "wake", standbyLocked = false;
+
+function setStandby(name) {
+  if (name !== "wake" && name !== "logo") return;
+  standby = name;
+  try { localStorage.setItem(`standby:${STATION}`, name); } catch (e) {}
+}
+(function () {
+  let saved = null;
+  try { saved = localStorage.getItem(`standby:${STATION}`); } catch (e) {}
+  if (params.get("standby")) { standbyLocked = true; setStandby(params.get("standby")); }
+  else setStandby(saved || "wake");
+})();
+
+// How the buttons are drawn: `plain`, or `portal`, like the Iris portal.
+// Chosen and kept like the theme; `?look=` overrides.
+let lookLocked = false;
+
+function setLook(name) {
+  if (name !== "plain" && name !== "portal") return;
+  document.documentElement.dataset.look = name;
+  try { localStorage.setItem(`look:${STATION}`, name); } catch (e) {}
+  labelButtons();
+}
+(function () {
+  let saved = null;
+  try { saved = localStorage.getItem(`look:${STATION}`); } catch (e) {}
+  if (params.get("look")) { lookLocked = true; setLook(params.get("look")); }
+  else setLook(saved || "plain");
+})();
+
+// The portal's letter-scramble, each time the logo comes back.
+const GLYPHS = "▚▞▖▗▘▝░▒#$%&*+=/\\<>_";
+function scramble(node) {
+  const final = node.dataset.text || (node.dataset.text = node.textContent);
+  let frame = 0;
+  cancelAnimationFrame(node._raf);
+  const step = () => {
+    frame++;
+    node.textContent = Array.from(final)
+      .map((ch, i) => (ch === " " || i < frame / 2 ? ch : GLYPHS[(Math.random() * GLYPHS.length) | 0]))
+      .join("");
+    if (frame / 2 < final.length) node._raf = requestAnimationFrame(step);
+    else node.textContent = final;
+  };
+  step();
+}
+
+/* ---------- what the screen says ---------- */
+
+// The connection, and the conversation, kept as plain facts. render() turns
+// them into the one line on screen, so no event has to know what any other
+// event last drew.
+let link = "connecting";       // connecting | live | lost | failed
+let muted = false;
+let awake = false, wakeWord = "alexa";
+let speaking = false, hearing = false, thinkingSince = 0;
+const tools = new Map();       // tool_call_id -> function name, while running
+let spoken = "", heard = "";   // this reply so far: timed to the audio / not
+let reply = 0, shownKey = "";
+let noteText = "", noteTimer = null;
+
+function render() {
+  const big = $("big");
+  let text = "", cls = "", colour = "var(--text)", sub = noteText, pulse = false, key = "", logo = false;
+
+  if (link === "failed") {
+    text = T.unreachable; colour = "var(--stop)";
+    sub = sub || T.retry;
+  } else if (link !== "live") {
+    text = link === "lost" ? T.reconnecting : T.connecting; colour = "var(--dim)";
+  } else if (muted) {
+    text = T.muted; colour = "var(--stop)"; sub = sub || T.unmuteHint;
+  } else if (speaking) {
+    const now = sentence();
+    text = now.text; cls = "say"; key = `${reply}:${now.index}`;
+    if (text.length > 120) cls += " s"; else if (text.length > 60) cls += " m";
+  } else if (tools.size) {
+    const name = Array.from(tools.values()).pop();
+    // Tool names only ever arrive from the server, never arguments, so this
+    // is as specific as the screen gets.
+    text = `${T.tools[name] || T.checking}…`; colour = "var(--think)"; pulse = true;
+  } else if (hearing && awake) {
+    text = T.listening; colour = "var(--hear)"; cls = "hearing"; pulse = true;
+  } else if (thinkingSince && Date.now() - thinkingSince < THINKING_MS) {
+    text = T.thinking; colour = "var(--think)"; pulse = true;
+  } else if (awake) {
+    text = T.listening; colour = "var(--listen)"; pulse = true;
+  } else if (standby === "logo") {
+    logo = true;
+  } else {
+    text = T.say(wakeWord.charAt(0).toUpperCase() + wakeWord.slice(1)); cls = "wake";
+  }
+
+  const mark = $("logo"), wasShown = !mark.hidden;
+  mark.hidden = !logo;
+  big.hidden = logo;
+  if (logo && !wasShown) scramble(mark.querySelector("strong"));
+
+  // A new sentence slides in; the same one growing word by word does not.
+  const fresh = key && text && key !== shownKey;
+  shownKey = text ? key : shownKey;
+  big.className = cls;
+  big.style.color = key ? "" : colour;
+  big.textContent = text;
+  if (pulse) big.insertAdjacentHTML("afterbegin", '<span class="pulse"></span>');
+  $("sub").textContent = sub || "";
+  fit(big);
+  if (fresh) { void big.offsetWidth; big.classList.add("fresh"); }
+  $("bStop").disabled = !(speaking || tools.size || thinkingSince);
+}
+
+// The two screens differ (788x394 and 740x360 CSS px), and a sentence can be
+// any length, so the type shrinks until it fits: states on one line, speech
+// within the space between the clock and the buttons. Past the smallest size
+// that is still readable across a kitchen, a sentence loses its oldest words.
+const SMALLEST = 26;
+
+function fit(big) {
+  big.style.fontSize = "";
+  const stage = $("stage");
+  const room = stage.clientHeight - $("sub").offsetHeight - 24;
+  const width = stage.clientWidth - 64;
+  const over = () => (big.classList.contains("say") ? big.offsetHeight > room : big.scrollWidth > width);
+  let size = parseFloat(getComputedStyle(big).fontSize);
+  while (over() && size > SMALLEST) {
+    size -= 2;
+    big.style.fontSize = `${size}px`;
+  }
+  while (big.classList.contains("say") && over() && big.textContent.split(" ").length > 4) {
+    big.textContent = "…" + big.textContent.replace(/^…?\S+\s+/, "");
+  }
+}
+
+// The sentence being said now. A sentence is over only once a space follows
+// its full stop: the audio's text arrives in pieces, and "22.4" comes as
+// "22", "." and then "4".
+function sentence() {
+  const text = (spoken || heard).replace(/\s+/g, " ").trim();
+  if (!text) return { text: "", index: 0 };
+  const parts = text.split(/(?<=[.!?…]["'”’)]*)\s+/).filter((p) => p.trim());
+  let now = parts.length ? parts[parts.length - 1] : text;
+  // Long ones keep their newest words, which are the ones being said.
+  if (now.length > 170) now = "…" + now.slice(now.length - 160).replace(/^\S*\s/, "");
+  return { text: now, index: parts.length };
+}
+
+function note(text, ms) {
+  noteText = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { noteText = ""; render(); }, ms || 8000);
+  render();
+}
+
+function endReply() {
+  speaking = false;
+  spoken = heard = "";
+  reply += 1;
+}
+
+/* ---------- clock and timers ---------- */
+
+// Timers belong to the agent, not to this page, so that one set by voice is
+// shown wherever it was set. What arrives is seconds remaining; it becomes a
+// local deadline on receipt so the countdown stays smooth without a message
+// every second.
+let timers = [];
+
+function tick() {
+  $("clock").textContent = new Date()
+    .toLocaleTimeString(lang === "en" ? [] : [lang], { hour: "2-digit", minute: "2-digit" });
+
+  if (!timers.length) { $("timer").textContent = ""; return; }
+  const next = timers[0];
+  const left = Math.max(0, Math.round((next.deadline - Date.now()) / 1000));
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  const name = next.label && next.label !== STATION ? `${next.label} ` : "";
+  const more = timers.length > 1 ? ` +${timers.length - 1}` : "";
+  $("timer").textContent = `⏱ ${name}${clock}${more}`;
+}
+setInterval(() => { tick(); if (thinkingSince && Date.now() - thinkingSince >= THINKING_MS) { thinkingSince = 0; render(); } }, 1000);
+tick();
+
+/* ---------- room climate ---------- */
+
+// Only stations with `climate:` answer; anywhere else the first 404 ends the
+// asking until the page is next loaded.
+const CO2_AIR = 1000, CO2_BAD = 1500;
+let climateTimer = null;
+
+async function climate() {
+  let r = null;
+  try {
+    const res = await fetch(`api/climate/${encodeURIComponent(STATION)}`, { cache: "no-store" });
+    if (res.status === 404) { clearInterval(climateTimer); }
+    if (res.ok) r = await res.json();
+  } catch (e) { /* the server restarting; keep what is shown until the next try */ return; }
+  const box = $("climate");
+  if (!r) { box.textContent = ""; return; }
+  const parts = [];
+  if (typeof r.temperature === "number") {
+    parts.push(`${r.temperature.toLocaleString(lang === "en" ? [] : [lang], { minimumFractionDigits: 1, maximumFractionDigits: 1 })}°`);
+  }
+  if (typeof r.co2 === "number") {
+    const level = r.co2 >= CO2_BAD ? "bad" : r.co2 >= CO2_AIR ? "stale" : "";
+    parts.push(`<span class="${level}"><b>CO₂</b> ${Math.round(r.co2)}</span>`);
+  }
+  box.innerHTML = parts.join(" · ");
+}
+climateTimer = setInterval(climate, 60000);
+climate();
+
+function setTimers(list) {
+  const now = Date.now();
+  timers = list.map((t) => ({ label: t.label, deadline: now + t.left * 1000 }));
+  tick();
+}
+
+function ringTimer() {
+  $("flash").classList.add("on");
+  setTimeout(() => $("flash").classList.remove("on"), 1400);
+
+  // Built and closed on the spot. A long-lived AudioContext is what broke the
+  // Playground on this device, so the chime never keeps one around.
+  try {
+    const ac = new AudioContext();
+    const gain = ac.createGain();
+    gain.connect(ac.destination);
+    [0, 0.3, 0.6].forEach((at) => {
+      const osc = ac.createOscillator();
+      osc.frequency.value = 880;
+      osc.connect(gain);
+      osc.start(ac.currentTime + at);
+      osc.stop(ac.currentTime + at + 0.18);
+    });
+    gain.gain.setValueAtTime(0.25, ac.currentTime);
+    setTimeout(() => ac.close(), 1200);
+  } catch (e) {}
+}
+
+/* ---------- connection ---------- */
+
+let pc = null, dc = null, mic = null, pingTimer = null, settleTimer = null;
+let openedAt = 0;
+
+// A page edited since this one loaded replaces it at the next connection. A
+// deploy restarts the agent and the page reconnects by itself, but kept the
+// old page until somebody reopened the app: on 2026-10-31 the S9, with no
+// network adb to reload it, went on showing the wake word after its new
+// standby logo was live.
+const LOADED = Date.parse(document.lastModified);
+function reloadIfChanged() {
+  fetch(location.href, { cache: "no-store" })
+    .then((res) => {
+      const changed = Date.parse(res.headers.get("last-modified") || "");
+      if (changed && LOADED && changed > LOADED + 1000) location.reload();
+    })
+    .catch(() => {});
+}
+
+const connected = () => dc && dc.readyState === "open";
+
+// True while asking for the microphone, before `pc` exists, so a tap in that
+// moment cannot start a second attempt alongside the first.
+let dialing = false;
+
+async function connect() {
+  if (pc || dialing) return;
+  clearTimeout(retryTimer);
+  if (link !== "failed") link = attempts ? "lost" : "connecting";
+  render();
+
+  if (!navigator.mediaDevices) {
+    // Chromium only exposes the microphone on a secure origin. https, or
+    // localhost via `adb reverse`, both count; a plain LAN address does not.
+    link = "failed";
+    note(T.insecure, 600000);
+    return;
+  }
+
+  dialing = true;
+  try {
+    // These constraints are asked for anyway, but note that this LineageOS
+    // build registers no AEC, so nothing binds to them. Echo suppression is
+    // done server-side instead; see EchoGate in bot.py.
+    mic = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+  } catch (err) {
+    // Usually transient: another app holding the one microphone Android
+    // hands out, or the agent coming up before the browser does.
+    dialing = false;
+    note(T.noMic(err.name));
+    retryLater();
+    return;
+  }
+  dialing = false;
+
+  pc = new RTCPeerConnection({ iceServers: [] });
+  pc.addTrack(mic.getAudioTracks()[0], mic);
+
+  pc.ontrack = (ev) => { $("spk").srcObject = ev.streams[0]; };
+  pc.onconnectionstatechange = () => {
+    if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+      lost("pc-" + pc.connectionState);
+    }
+  };
+
+  dc = pc.createDataChannel("kitchen");
+  dc.onopen = () => {
+    // Deliberately NOT `attempts = 0` here, which is where it used to be.
+    //
+    // A connection that opens and then dies a second and a half later is not
+    // a success, and counting it as one is what let the display rebuild its
+    // session 310 times in twelve minutes on 2026-10-05: every cycle reset
+    // the backoff, so the wait never grew past two seconds, and every cycle
+    // stood up a fresh OpenAI realtime session. Backing off is the whole
+    // defence against a flapping link and it was disabled by this line.
+    //
+    // Only a connection that has *held* counts, so the reset is deferred.
+    // (Before that it was cleared by a "bot-ready" message nothing ever
+    // sent, which failed the opposite way: every drop since boot accumulated
+    // and the fifth one retired the display until somebody tapped it.)
+    openedAt = Date.now();
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => { attempts = 0; }, SETTLED_MS);
+    dc.send(JSON.stringify({
+      label: "rtvi-ai", type: "client-ready", id: "ready",
+      data: { version: "2.1.0", about: { library: "kitchen-page" } },
+    }));
+    pingTimer = setInterval(() => { if (connected()) dc.send("ping"); }, PING_MS);
+    link = "live";
+    applyMute();
+    reloadIfChanged();
+  };
+  dc.onmessage = (ev) => { try { onServer(JSON.parse(ev.data)); } catch (e) {} };
+  // Wrapped rather than `dc.onclose = lost`, which handed the close Event in
+  // as the reason and made the two paths indistinguishable in `drops`.
+  dc.onclose = () => lost("dc-close");
+
+  await pc.setLocalDescription(await pc.createOffer());
+  await gathered();
+
+  try {
+    const res = await fetch("api/offer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sdp: pc.localDescription.sdp,
+        type: pc.localDescription.type,
+        request_data: { station: STATION },
+      }),
+    });
+    if (!res.ok) throw new Error(`offer rejected (${res.status})`);
+    await pc.setRemoteDescription(await res.json());
+    $("spk").play().catch(() => {});
+  } catch (err) {
+    note(String(err.message || err));
+    teardown();
+    retryLater();
+  }
+}
+
+// One POST with every candidate already in the SDP. On a LAN gathering takes
+// a few milliseconds; the cap is only there so a stalled STUN probe can't hang
+// the page forever.
+function gathered() {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(cap); resolve(); };
+    const cap = setTimeout(done, 2000);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") done();
+    });
+  });
+}
+
+function teardown() {
+  clearInterval(pingTimer); pingTimer = null;
+  clearTimeout(settleTimer); settleTimer = null;
+  if (dc) { dc.onclose = null; dc.close(); dc = null; }
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+  if (mic) { mic.getTracks().forEach((t) => t.stop()); mic = null; }
+  $("spk").srcObject = null;
+  endReply();
+  hearing = false; thinkingSince = 0; awake = false;
+  tools.clear();
+  showMusic(null);  // told afresh on reconnecting
+}
+
+let attempts = 0;
+let retryTimer = null;
+
+// Never stop trying. This is an appliance on a wall and the agent restarts for
+// ordinary reasons — a deploy, or its hourly session renewal — so giving up
+// permanently means the kitchen stays dead until someone notices and taps the
+// screen. Back off instead, so a genuinely dead server is not hammered, and
+// say so on screen once it has been failing a while.
+function retryLater() {
+  clearTimeout(retryTimer);
+  const wait = Math.min(2000 * ++attempts, 30000);
+  link = attempts > 5 ? "failed" : "lost";
+  render();
+  retryTimer = setTimeout(connect, wait);
+}
+
+// The last few drops, kept in the page. Reconstructing the flap of
+// 2026-10-05 meant reading 310 connection cycles out of the agent's journal
+// and still not knowing which of the three paths into `lost()` had fired, so
+// the page now writes down what it saw. Read it with `drops` over DevTools.
+let drops = [];
+
+function lost(why) {
+  if (!pc) return;
+  drops.push({
+    at: new Date().toTimeString().slice(0, 8),
+    why: why || "state",
+    held: Math.round((Date.now() - openedAt) / 100) / 10,
+    pc: pc.connectionState,
+    ice: pc.iceConnectionState,
+    dc: dc ? dc.readyState : "gone",
+    attempts,
+  });
+  if (drops.length > 25) drops.shift();
+  teardown();
+  retryLater();
+}
+
+/* ---------- server events ---------- */
+
+function onServer(msg) {
+  if (msg.label !== "rtvi-ai") return;
+  const d = msg.data || {};
+  switch (msg.type) {
+    case "user-started-speaking":
+      hearing = true;
+      break;
+    case "user-stopped-speaking":
+      hearing = false;
+      if (awake) thinkingSince = Date.now();
+      break;
+    case "bot-llm-started":
+      if (!speaking) thinkingSince = thinkingSince || Date.now();
+      break;
+    case "bot-started-speaking":
+      // The text is not cleared here: the first piece of it can arrive just
+      // before this. The last reply's was cleared when it stopped.
+      speaking = true; thinkingSince = 0;
+      break;
+    case "bot-tts-text":
+      // Released by the output transport as the audio plays, so it follows
+      // the voice rather than running ahead of it.
+      if (d.text) spoken += d.text;
+      break;
+    case "bot-transcription":
+      // Ahead of the audio; only used if the timed text never comes.
+      if (d.text) heard += (heard ? " " : "") + d.text;
+      break;
+    case "bot-stopped-speaking":
+    case "bot-interrupted":
+      endReply();
+      break;
+    case "llm-function-call-started":
+    case "llm-function-call-in-progress":
+      if (d.tool_call_id) tools.set(d.tool_call_id, d.function_name || "");
+      else if (d.function_name) tools.set(`started:${d.function_name}`, d.function_name);
+      break;
+    case "llm-function-call-stopped":
+      tools.delete(d.tool_call_id);
+      if (d.function_name) tools.delete(`started:${d.function_name}`);
+      if (!speaking) thinkingSince = Date.now();
+      break;
+    case "server-message":
+      if (d.station) {
+        document.title = d.station.name;
+        if (d.station.theme && !themeLocked) setTheme(d.station.theme);
+        if (d.station.language && !langLocked) { setLanguage(d.station.language); tick(); }
+        if (d.station.standby && !standbyLocked) setStandby(d.station.standby);
+        if (d.station.look && !lookLocked) setLook(d.station.look);
+      }
+      if (d.timers !== undefined) setTimers(d.timers);
+      if (d.timer_done) ringTimer();
+      if (d.wake_word) wakeWord = d.wake_word;
+      if (d.awake !== undefined) {
+        awake = d.awake;
+        if (!awake) { hearing = false; thinkingSince = 0; tools.clear(); readAloud(null); }
+      }
+      if (d.error) note(d.error);
+      if (d.look) look(d.look);
+      if (d.voice_lesson !== undefined) readAloud(d.voice_lesson);
+      if (d.music !== undefined) showMusic(d.music);
+      break;
+    case "error":
+      note(d.error || T.wrong);
+      break;
+    default:
+      return;
+  }
+  render();
+}
+
+// "type" is not decoration: the transport reads message["type"] without
+// guarding for it, so a message without one dies with a KeyError before any
+// handler sees it.
+function tell(kind, extra) {
+  if (connected()) dc.send(JSON.stringify(Object.assign({ type: "kitchen", kind }, extra)));
+}
+
+/* ---------- reading aloud (learn_voice) ---------- */
+
+// In the reader's language, which may not be the page's.
+const READ_LABEL = { en: "Read aloud", it: "Leggi ad alta voce" };
+// Recording the wake word (record_wake_word): the word itself, said alone.
+const SAY_LABEL = { en: "Recording · say it, then wait", it: "Registro · dillo, poi aspetta" };
+function readAloud(lesson) {
+  const box = $("readBox");
+  if (!lesson) { box.hidden = true; return; }
+  const label = lesson.say ? SAY_LABEL : READ_LABEL;
+  box.querySelector("small").textContent =
+    (label[lesson.language] || label.en) + " · " + lesson.number + " / " + lesson.of;
+  box.querySelector("p").textContent = lesson.sentence;
+  box.hidden = false;
+}
+
+/* ---------- now playing ---------- */
+
+// What this device's player is doing, as the agent sees it (Music.now_playing):
+// { playing, title, by, volume } while there is music, null when there is none.
+let nowPlaying = null;
+
+function showMusic(music) {
+  nowPlaying = music || null;
+  const bar = $("np");
+  bar.hidden = !nowPlaying;
+  document.body.classList.toggle("np", !!nowPlaying);
+  if (nowPlaying) {
+    bar.classList.toggle("paused", !nowPlaying.playing);
+    bar.querySelector("b").textContent = nowPlaying.title || "";
+    bar.querySelector("small").textContent = nowPlaying.by || "";
+    $("npPlay").className = nowPlaying.playing ? "pause" : "play";
+    $("npPlay").setAttribute("aria-label", nowPlaying.playing ? "Pause" : "Play");
+    $("npVol").textContent = `${nowPlaying.volume}%`;
+  }
+  render();
+}
+
+// Shown at once, then corrected by what the agent reports a moment later.
+// Not for play while Iris is listening: the music waits for her to finish.
+$("npPlay").onclick = () => {
+  if (!nowPlaying) return;
+  const play = !nowPlaying.playing;
+  tell("music", { action: play ? "play" : "pause" });
+  if (!play || !awake) showMusic(Object.assign({}, nowPlaying, { playing: play }));
+};
+function stepVolume(action, by) {
+  if (!nowPlaying) return;
+  tell("music", { action });
+  showMusic(Object.assign({}, nowPlaying, { volume: Math.max(5, Math.min(100, nowPlaying.volume + by)) }));
+}
+$("npDown").onclick = () => stepVolume("quieter", -10);
+$("npUp").onclick = () => stepVolume("louder", 10);
+
+/* ---------- looking (look_here) ---------- */
+
+// The front camera's stream while Iris takes one photo from it. The page
+// never opens the camera: the phone's streaming app holds it, and Android
+// gives a camera to one app at a time. The server reads the stream, says when
+// to count down, and keeps the last frame as the photo, so the messages are
+// {token} (show it), {token, count} and {token, done, shot}. The preview is
+// mirrored, as people expect of a front camera; the photo is not.
+let lookToken = "", lookTicks = null, lookGiveUp = null;
+function look(d) {
+  const box = $("lookBox");
+  if (d.count || d.done) {
+    if (!box || d.token !== lookToken) return;
+    const count = box.querySelector(".count");
+    clearInterval(lookTicks);
+    if (d.done) { closeLook(d.shot); return; }
+    let s = d.count;
+    count.classList.remove("waking");
+    count.textContent = s;
+    lookTicks = setInterval(() => { count.textContent = --s > 0 ? s : ""; }, 1000);
+    return;
+  }
+  closeLook(false);
+  lookToken = d.token;
+  const fresh = document.createElement("div");
+  fresh.id = "lookBox";
+  fresh.innerHTML = '<img alt=""><div class="count waking"></div>';
+  fresh.querySelector(".count").textContent = T.waking;
+  const live = fresh.querySelector("img");
+  live.onerror = () => { live.style.visibility = "hidden"; };
+  live.src = "api/look/" + encodeURIComponent(d.token) + "/live";
+  document.body.appendChild(fresh);
+  // The server always ends a look; this is for a session lost halfway.
+  lookGiveUp = setTimeout(() => closeLook(false), 45000);
+}
+function closeLook(shot) {
+  const box = $("lookBox");
+  clearInterval(lookTicks);
+  clearTimeout(lookGiveUp);
+  lookToken = "";
+  if (!box) return;
+  box.querySelector("img").removeAttribute("src");
+  if (!shot) { box.remove(); return; }
+  box.classList.add("flash");
+  setTimeout(() => box.remove(), 300);
+}
+
+/* ---------- buttons ---------- */
+
+// Tapping the screen only ever reconnects. It used to hang up when connected
+// too, which is one stray tap from a deaf kitchen.
+$("stage").onclick = () => {
+  if (pc || dialing) return;
+  attempts = 0;
+  link = "connecting";
+  connect();
+};
+
+function applyMute() {
+  if (mic) mic.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+  $("bMute").classList.toggle("on", muted);
+  labelButtons();
+  render();
+}
+
+$("bMute").onclick = () => { muted = !muted; applyMute(); };
+
+$("bStop").onclick = () => {
+  tell("stop");
+  endReply();
+  thinkingSince = 0;
+  tools.clear();
+  render();
+};
+
+/* Pin the layout to the viewport we actually have.
+
+   CSS alone is not enough here: on this device 100dvh reports 480px — the
+   whole screen — while the usable viewport is 432px once Android's status bar
+   and the browser's own chrome are counted. The buttons ended up below the
+   fold. visualViewport is the only figure that tracks reality, including when
+   browser chrome appears or disappears. */
+function fitViewport() {
+  const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  document.body.style.height = `${Math.round(h)}px`;
+}
+addEventListener("resize", fitViewport);
+addEventListener("orientationchange", fitViewport);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", fitViewport);
+fitViewport();
+
+/* The screen must not sleep mid-conversation. The station app keeps it on
+   too, but the lock costs nothing and keeps the page usable in a browser. */
+async function keepAwake() {
+  try { await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") keepAwake();
+});
+keepAwake();
+
+// Connect without being asked. Nobody is going to tap a kitchen display after
+// a power cut, a browser crash or a device reboot. The microphone permission
+// is granted by the station app (or persistently for this origin in a
+// browser), so no gesture is needed; Chromium also lets the reply audio play
+// unprompted because the page is capturing audio by the time it arrives.
+render();
+connect();
+</script>
+</body>
+</html>

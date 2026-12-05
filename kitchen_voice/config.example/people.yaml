@@ -1,0 +1,30 @@
+# Who lives in the house, as Iris should know them. Labels are the names the
+# face recogniser (Frigate) and the voice profiles use; the owner is named in
+# access.yaml. `care` makes Iris look after that person: an alarm on a fall,
+# patience, the owner told. The file is re-read whenever it
+# changes, so edits need no restart.
+
+Alex:
+  call_them: Alex
+  relation: owner of the house; set the assistant up
+  speaks: [English, Italian]
+  address_as: sir              # how to address them in English
+
+Grandpa:
+  call_them: Nonno
+  relation: Alex's father
+  also_called: [nonno, papà, Bruno]   # other names people use for him
+  greet: true                  # greet him when he walks in
+  born: 1950
+  speaks: [Italian]
+  character: cheeky            # composed (default), warm, cheeky or salty
+  care:
+    - Hard of hearing: speak slowly and plainly.
+  notes:
+    - Likes football and the evening news.
+  morning: "06:30-11:30"       # when a morning greeting makes sense
+  news: [football, weather]
+  routines:
+    - what: morning tablet
+      between: "07:00-11:00"
+      remind: Ricordati la pastiglia del mattino.

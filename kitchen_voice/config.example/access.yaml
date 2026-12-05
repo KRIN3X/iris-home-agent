@@ -1,0 +1,52 @@
+# Which rooms Iris may control by voice, and for whom.
+#
+# Keys are Home Assistant area ids (Settings -> Areas). Re-read whenever this
+# file changes, so an edit takes effect on the next request without a restart.
+#
+# The rule is deliberately one-sided:
+#
+#   - the owner, once Iris has recognised that it is them talking, may
+#     control every room;
+#   - anybody else — family, a guest, the television, a voice it cannot
+#     place — may control only the rooms listed under `shared_rooms`.
+#
+# A station with `speaker: <owner>` in stations.yaml (a device in the owner's
+# own room) takes whoever talks through it to be the owner, so nothing is
+# refused there. The kitchen still goes by face and voice.
+#
+# So a room that is not listed, and a device with no room at all, is
+# owner-only by default. Adding a room to Home Assistant never widens what a
+# stranger can do; widening it is an edit here.
+
+# The face label (people.yaml / Frigate) of the person allowed everywhere.
+# Also the person Iris reports to: alerts, messages, conversation reports.
+owner: Alex
+
+# Rooms anyone in the house may control.
+shared_rooms:
+  - kitchen
+  - upstairs_bedroom
+
+# How each room is said out loud, where Home Assistant's area name is
+# ambiguous ("Bedroom" next to an upstairs one).
+room_names:
+  kitchen: the kitchen
+  bedroom: Alex's bedroom
+  upstairs_bedroom: the upstairs bedroom
+  living_room: the living room
+
+# How devices are said out loud, where Home Assistant's friendly name is
+# not something anybody would say ("Android TV 192.168.1.50").
+device_names:
+  media_player.kitchen_tv: kitchen TV
+  media_player.upstairs_tv: upstairs bedroom TV
+
+# Other names people use for a room when asking for something in it.
+room_aliases:
+  # No "my bedroom" here: whose room that is depends on who is talking.
+  # No "here" either: that is the room of whichever device heard it
+  # (stations.yaml), and the code resolves it.
+  bedroom: [alex's bedroom, alex's room, camera di alex]
+  upstairs_bedroom: [upstairs, upstairs bedroom, camera di sopra, di sopra, sopra]
+  kitchen: [kitchen, cucina]
+  living_room: [living room, salotto, soggiorno]

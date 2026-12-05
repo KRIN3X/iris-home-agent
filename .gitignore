@@ -1,0 +1,70 @@
+# Allow-list: everything in ~/homelab is ignored unless named here. The Iris
+# folders sit next to household data (conversations, memories, voiceprints,
+# wake-word recordings, photos, people), and none of that may be committed.
+/*
+!/.gitignore
+!/.github/
+!/install.sh
+!/LICENSE
+!/systemd/
+!/kitchen_voice/
+!/iris_portal/
+!/iris_station/
+!/s9_eye/
+
+# The voice assistant: code, the display page, example config, cues and docs.
+# The household's own config lives in ~/.config/iris, outside the repo.
+/kitchen_voice/*
+/kitchen_voice/.*
+!/kitchen_voice/*.py
+!/kitchen_voice/kitchen.html
+!/kitchen_voice/config.example/
+!/kitchen_voice/requirements.txt
+!/kitchen_voice/cues/
+!/kitchen_voice/docs/
+!/kitchen_voice/fonts/
+
+# The portal: code and its static site; settings, recordings and backups stay.
+/iris_portal/*
+!/iris_portal/*.py
+!/iris_portal/topology.j2
+!/iris_portal/static/
+
+# The station app: sources only. The signing key lives outside the repo.
+/iris_station/build/
+
+# The S9 camera tools: scripts, not the third-party camera APK.
+/s9_eye/*.apk
+
+# Commercial fonts: used here under their own licences, never redistributed.
+Collapse-*.woff2
+Rules*.woff2
+Mondwest-*.woff2
+
+# Never, anywhere.
+__pycache__/
+*.pyc
+*.bak
+*.bak-*
+*.bak.*
+*.db
+*.db-*
+*.sqlite*
+*.npy
+*.label
+*.wav
+*.mp3
+*.mp4
+*.onnx
+*.jks
+*.keystore
+*.pem
+*.p12
+*.apk
+*.idsig
+.env
+.env.*
+.ka_secrets
+
+# Hidden scratch files, even when they are .py.
+/kitchen_voice/.*

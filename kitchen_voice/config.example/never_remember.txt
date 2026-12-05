@@ -1,0 +1,2 @@
+# Names whose faces Iris must never file, one per line. When somebody is
+# introduced by one of these, she greets them and remembers nothing.

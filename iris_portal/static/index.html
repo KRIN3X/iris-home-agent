@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-theme="teal">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#041c1c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Iris — home agent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23041c1c'/%3E%3Ccircle cx='8' cy='8' r='4.5' fill='none' stroke='%23ffe6cb' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='8' r='1.5' fill='%23ffe6cb'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=21">
+</head>
+<body>
+  <div class="texture" aria-hidden="true"></div>
+
+  <header class="top">
+    <a class="cell brand" href="/" aria-label="Iris">
+      <span class="brand-mark" aria-hidden="true"><i></i></span>
+      <span class="brand-text">
+        <small>Home agent</small>
+        <strong data-scramble>IRIS</strong>
+      </span>
+    </a>
+    <nav class="cell-row nav">
+      <button class="cell nav-cell" data-jump="graphs"><span class="num">01</span><span data-scramble>Overview</span></button>
+      <button class="cell nav-cell" data-jump="terminal"><span class="num">02</span><span data-scramble>Terminal</span></button>
+      <button class="cell nav-cell" data-jump="history"><span class="num">03</span><span data-scramble>History</span></button>
+      <button class="cell nav-cell" id="open-household"><span class="num">04</span><span data-scramble>Household</span></button>
+      <button class="cell nav-cell" id="open-tools"><span class="num">05</span><span data-scramble>Tools</span></button>
+      <button class="cell nav-cell" id="open-settings"><span class="num">06</span><span data-scramble>Settings</span></button>
+      <button class="cell nav-cell" id="open-cameras"><span class="num">07</span><span data-scramble>Cameras</span></button>
+    </nav>
+    <div class="cell-row stats">
+      <div class="cell stat"><small>Voice</small><b id="st-voice">—</b></div>
+      <div class="cell stat"><small>Stations</small><b id="st-stations">—</b></div>
+      <div class="cell stat"><small>Services</small><b id="st-services">—</b></div>
+      <div class="cell stat clock"><small id="st-date">—</small><b id="st-clock">--:--</b></div>
+    </div>
+  </header>
+
+  <section class="graphs" id="graphs" data-show="pipeline">
+    <div class="graph-switch" role="tablist" aria-label="Overview graph">
+      <button role="tab" data-graph="pipeline" aria-selected="true"><span class="num">01</span>Pipeline</button>
+      <button role="tab" data-graph="devices" aria-selected="false"><span class="num">02</span>Devices</button>
+      <span class="switch-hint">swipe ⇆ · tap a node</span>
+    </div>
+    <article class="panel" id="panel-pipeline">
+      <header class="panel-head">
+        <span class="num">01 /</span>
+        <h2 data-scramble>Stack &amp; pipeline</h2>
+        <span class="panel-meta" id="pipeline-meta"></span>
+        <button class="icon-btn" data-expand="panel-pipeline" title="Expand" aria-label="Expand">⤢</button>
+      </header>
+      <div class="graph-wrap">
+        <div class="graph-scroll"><svg id="pipeline-svg" class="graph" role="img" aria-label="Iris pipeline"></svg></div>
+        <div class="inspector" id="pipeline-inspector" hidden></div>
+      </div>
+      <div class="stack" id="stack"></div>
+    </article>
+
+    <article class="panel" id="panel-devices">
+      <header class="panel-head">
+        <span class="num">02 /</span>
+        <h2 data-scramble>Devices &amp; rooms</h2>
+        <span class="legend">
+          <span class="lg lg-in">in</span><span class="lg lg-out">out</span><span class="lg lg-both">duplex</span>
+        </span>
+        <button class="icon-btn" data-expand="panel-devices" title="Expand" aria-label="Expand">⤢</button>
+      </header>
+      <div class="graph-wrap">
+        <div class="graph-scroll"><svg id="devices-svg" class="graph" role="img" aria-label="Iris devices by room"></svg></div>
+        <div class="inspector" id="devices-inspector" hidden></div>
+      </div>
+      <div class="device-foot" id="device-foot"></div>
+    </article>
+  </section>
+
+  <main class="workbench">
+    <aside class="panel history" id="history">
+      <header class="panel-head">
+        <span class="num">03 /</span>
+        <h2 data-scramble>History</h2>
+        <span class="panel-meta" id="history-meta"></span>
+        <button class="icon-btn" id="history-refresh" title="Refresh" aria-label="Refresh">↻</button>
+      </header>
+      <div class="history-filter">
+        <input id="history-search" type="search" placeholder="filter conversations…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="history-groups" id="history-groups">
+        <div class="empty">loading…</div>
+      </div>
+    </aside>
+
+    <section class="panel terminal" id="terminal">
+      <header class="panel-head">
+        <span class="num">02 /</span>
+        <h2 data-scramble>Terminal</h2>
+        <span class="panel-meta" id="term-meta"></span>
+        <button class="chip" id="actions-chip" title="Allow Iris to change things from here">actions <b>off</b></button>
+        <button class="chip" id="new-session" title="Start a new session">new session</button>
+      </header>
+      <div class="replay-bar" id="replay-bar" hidden>
+        <span id="replay-label"></span>
+        <span class="spacer"></span>
+        <button class="chip" id="replay-continue" hidden>continue this session</button>
+        <button class="chip" id="replay-close">back to live ↩</button>
+      </div>
+      <div class="term-out" id="term-out" aria-live="polite"></div>
+      <form class="term-in" id="term-form" autocomplete="off">
+        <label class="prompt-tag" for="term-input" id="prompt-tag">you@iris:kitchen</label>
+        <span class="caret" aria-hidden="true">▸</span>
+        <textarea id="term-input" rows="1" placeholder="ask Iris anything… (enter to send, shift+enter for a new line)" spellcheck="false" enterkeyhint="send" autocapitalize="sentences"></textarea>
+        <button class="send" type="submit" id="term-send">send</button>
+      </form>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button data-view="overview"><span class="ti">◫</span><span>Overview</span></button>
+    <button data-view="terminal"><span class="ti">▸_</span><span>Terminal</span></button>
+    <button data-view="history"><span class="ti">☰</span><span>History</span></button>
+    <button id="tab-household"><span class="ti">◎</span><span>Household</span></button>
+    <button id="tab-tools"><span class="ti">⌘</span><span>Tools</span></button>
+    <button id="tab-settings"><span class="ti">⚙</span><span>Settings</span></button>
+    <button id="tab-cameras"><span class="ti">◉</span><span>Cameras</span></button>
+  </nav>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="settings" aria-hidden="true">
+    <header class="panel-head">
+      <span class="num">06 /</span>
+      <h2>Settings</h2>
+      <span class="panel-meta" id="settings-meta"></span>
+      <button class="icon-btn" id="close-settings" aria-label="Close">✕</button>
+    </header>
+    <form class="settings-form" id="settings-form"></form>
+  </aside>
+
+  <aside class="drawer wide" id="household" aria-hidden="true">
+    <header class="panel-head">
+      <span class="num">04 /</span>
+      <h2>Household</h2>
+      <span class="panel-meta" id="household-meta"></span>
+      <button class="icon-btn" id="close-household" aria-label="Close">✕</button>
+    </header>
+    <div class="hh-tabs" role="tablist" aria-label="What Iris knows">
+      <button role="tab" data-hh="people"><span class="num">01</span>People</button>
+      <button role="tab" data-hh="rules"><span class="num">02</span>Rules</button>
+      <button role="tab" data-hh="memory"><span class="num">03</span>Memory</button>
+      <button role="tab" data-hh="voices"><span class="num">04</span>Voices</button>
+    </div>
+    <div class="hh-body" id="household-body"></div>
+  </aside>
+
+  <aside class="drawer wide" id="tools" aria-hidden="true">
+    <header class="panel-head">
+      <span class="num">05 /</span>
+      <h2>Tools</h2>
+      <span class="panel-meta" id="tools-meta"></span>
+      <button class="icon-btn" id="close-tools" aria-label="Close">✕</button>
+    </header>
+    <div class="hh-body" id="tools-body"></div>
+  </aside>
+
+  <aside class="drawer wide" id="cameras" aria-hidden="true">
+    <header class="panel-head">
+      <span class="num">07 /</span>
+      <h2>Cameras</h2>
+      <span class="panel-meta" id="cameras-meta"></span>
+      <button class="icon-btn" id="close-cameras" aria-label="Close">✕</button>
+    </header>
+    <div class="hh-body" id="cameras-body"></div>
+  </aside>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="/static/app.js?v=12"></script>
+</body>
+</html>
